@@ -139,6 +139,10 @@ impl MaybeForkedDatabase for MemDb {
     fn maybe_inner(&self) -> Result<&BlockchainDb, String> {
         Err("not supported".to_string())
     }
+
+    fn maybe_state_overrides(&self) -> Result<StateSnapshot, String> {
+        Ok(self.read_as_state_snapshot())
+    }
 }
 
 #[cfg(test)]

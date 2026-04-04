@@ -499,6 +499,33 @@ async fn can_deploy_greeter_on_fork() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn can_sync_fork_without_redeploying_local_contracts() {
+    let fork_block_number = 14_723_772u64;
+    let (api, handle) = spawn(fork_config().with_fork_block_number(Some(fork_block_number))).await;
+
+    let wallet = handle.dev_wallets().next().unwrap();
+    let signer: EthereumWallet = wallet.into();
+    let provider = http_provider_with_signer(&handle.http_endpoint(), signer);
+
+    let greeter = Greeter::deploy(provider.clone(), "Hello World!".to_string()).await.unwrap();
+    let greeter_addr = *greeter.address();
+
+    assert_eq!("Hello World!", greeter.greet().call().await.unwrap());
+    assert_eq!(provider.get_block_number().await.unwrap(), fork_block_number + 1);
+
+    api.anvil_sync_fork(None).await.unwrap();
+
+    let synced_block_number = provider.get_block_number().await.unwrap();
+    assert!(synced_block_number > fork_block_number);
+
+    let greeter = Greeter::new(greeter_addr, provider.clone());
+    assert_eq!("Hello World!", greeter.greet().call().await.unwrap());
+
+    let code = provider.get_code_at(greeter_addr).await.unwrap();
+    assert!(!code.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn can_reset_properly() {
     let (origin_api, origin_handle) = spawn(NodeConfig::test()).await;
     let account = origin_handle.dev_accounts().next().unwrap();

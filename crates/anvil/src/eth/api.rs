@@ -670,6 +670,19 @@ impl<N: Network> EthApi<N> {
         Ok(())
     }
 
+    /// Sync the fork to a new block while preserving the current local state overlays.
+    ///
+    /// If `forking` is `None`, this syncs the current fork to the latest upstream block.
+    ///
+    /// Handler for RPC call: `anvil_syncFork`
+    pub async fn anvil_sync_fork(&self, forking: Option<Forking>) -> Result<()> {
+        node_info!("anvil_syncFork");
+        self.backend.sync_fork(forking.unwrap_or_default()).await?;
+        // Clear pending transactions since they were built against an older head.
+        self.pool.clear();
+        Ok(())
+    }
+
     /// Revert the state of the blockchain to a previous snapshot.
     /// Takes a single parameter, which is the snapshot id to revert to.
     ///
@@ -1159,6 +1172,9 @@ impl EthApi<FoundryNetwork> {
             }
             EthRequest::Reset(fork) => {
                 self.anvil_reset(fork.and_then(|p| p.params)).await.to_rpc_result()
+            }
+            EthRequest::SyncFork(fork) => {
+                self.anvil_sync_fork(fork.and_then(|p| p.params)).await.to_rpc_result()
             }
             EthRequest::SetBalance(addr, val) => {
                 self.anvil_set_balance(addr, val).await.to_rpc_result()

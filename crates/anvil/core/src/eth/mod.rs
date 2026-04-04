@@ -412,6 +412,10 @@ pub enum EthRequest {
     #[serde(rename = "anvil_reset", alias = "hardhat_reset")]
     Reset(#[serde(default)] Option<Params<Option<Forking>>>),
 
+    /// Sync the fork to a new block while preserving local state overlays.
+    #[serde(rename = "anvil_syncFork")]
+    SyncFork(#[serde(default)] Option<Params<Option<Forking>>>),
+
     /// Sets the backend rpc url
     #[serde(rename = "anvil_setRpcUrl", with = "sequence")]
     SetRpcUrl(String),
@@ -1038,6 +1042,39 @@ mod tests {
         let req = serde_json::from_value::<EthRequest>(value).unwrap();
         match req {
             EthRequest::Reset(forking) => {
+                assert!(forking.is_none())
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn test_custom_sync_fork() {
+        let s = r#"{"method": "anvil_syncFork", "params": [{"forking": {"jsonRpcUrl": "https://ethereumpublicnode.com",
+        "blockNumber": "18441649"
+      }
+    }]}"#;
+        let value: serde_json::Value = serde_json::from_str(s).unwrap();
+        let req = serde_json::from_value::<EthRequest>(value).unwrap();
+        match req {
+            EthRequest::SyncFork(forking) => {
+                let forking = forking.and_then(|f| f.params);
+                assert_eq!(
+                    forking,
+                    Some(Forking {
+                        json_rpc_url: Some("https://ethereumpublicnode.com".into()),
+                        block_number: Some(18441649)
+                    })
+                )
+            }
+            _ => unreachable!(),
+        }
+
+        let s = r#"{"method": "anvil_syncFork"}"#;
+        let value: serde_json::Value = serde_json::from_str(s).unwrap();
+        let req = serde_json::from_value::<EthRequest>(value).unwrap();
+        match req {
+            EthRequest::SyncFork(forking) => {
                 assert!(forking.is_none())
             }
             _ => unreachable!(),

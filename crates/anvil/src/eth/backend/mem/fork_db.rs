@@ -11,7 +11,7 @@ use foundry_evm::{
 };
 use revm::{
     context::BlockEnv,
-    database::{Database, DbAccount},
+    database::{AccountState, Database, DbAccount},
     state::AccountInfo,
 };
 
@@ -167,5 +167,24 @@ impl<N: Network> MaybeForkedDatabase for ForkedDatabase<N> {
 
     fn maybe_inner(&self) -> Result<&BlockchainDb, String> {
         Ok(self.inner())
+    }
+
+    fn maybe_state_overrides(&self) -> Result<StateSnapshot, String> {
+        let mut accounts = alloy_primitives::map::AddressHashMap::<AccountInfo>::default();
+        let mut storage =
+            alloy_primitives::map::AddressHashMap::<alloy_primitives::map::U256Map<U256>>::default();
+
+        for (address, account) in self.database().cache.accounts.iter() {
+            if matches!(account.account_state, AccountState::None | AccountState::NotExisting) {
+                continue;
+            }
+
+            accounts.insert(*address, account.info.clone());
+            if !account.storage.is_empty() {
+                storage.insert(*address, account.storage.clone());
+            }
+        }
+
+        Ok(StateSnapshot { accounts, storage, block_hashes: Default::default() })
     }
 }

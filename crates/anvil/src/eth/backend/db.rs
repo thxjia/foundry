@@ -89,6 +89,10 @@ pub trait MaybeForkedDatabase {
     fn maybe_flush_cache(&self) -> Result<(), String>;
 
     fn maybe_inner(&self) -> Result<&BlockchainDb, String>;
+
+    fn maybe_state_overrides(&self) -> Result<StateSnapshot, String> {
+        Ok(StateSnapshot::default())
+    }
 }
 
 /// `dyn Db` satisfies all `alloy_evm::Database` requirements via its supertraits, but the

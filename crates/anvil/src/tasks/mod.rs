@@ -81,7 +81,7 @@ impl TaskManager {
             async move {
                 if let Ok(Some(block)) = provider.get_block(hash.into()).await {
                     let _ = api
-                        .anvil_reset(Some(Forking {
+                        .anvil_sync_fork(Some(Forking {
                             json_rpc_url: None,
                             block_number: Some(block.header().number()),
                         }))
@@ -139,7 +139,7 @@ impl TaskManager {
             let api = api.clone();
             async move {
                 let _ = api
-                    .anvil_reset(Some(Forking {
+                    .anvil_sync_fork(Some(Forking {
                         json_rpc_url: None,
                         block_number: Some(header.number()),
                     }))
