@@ -2022,23 +2022,20 @@ impl<N: Network> Backend<N> {
             let block_number =
                 forking.block_number.map(BlockNumber::from).unwrap_or(BlockNumber::Latest);
             // reset the fork entirely and reapply the genesis config
-            fork.reset(forking.json_rpc_url.clone(), block_number).await?;
+            let fork_block = fork.reset(forking.json_rpc_url.clone(), block_number).await?;
             let fork_block_number = fork.block_number();
-            let fork_block = fork
-                .block_by_number(fork_block_number)
-                .await?
-                .ok_or(BlockchainError::BlockNotFound)?;
             // update all settings related to the forked block
             {
                 if let Some(fork_url) = forking.json_rpc_url {
-                    self.reset_block_number(fork_url, fork_block_number).await?;
+                    self.reset_block_number(fork_url, fork_block_number, &fork_block).await?;
                 } else {
                     // If rpc url is unspecified, then update the fork with the new block number and
                     // existing rpc url, this updates the cache path
                     {
                         let maybe_fork_url = { self.node_config.read().await.eth_rpc_url.clone() };
                         if let Some(fork_url) = maybe_fork_url {
-                            self.reset_block_number(fork_url, fork_block_number).await?;
+                            self.reset_block_number(fork_url, fork_block_number, &fork_block)
+                                .await?;
                         }
                     }
 
@@ -2129,35 +2126,43 @@ impl<N: Network> Backend<N> {
 
             let block_number =
                 forking.block_number.map(BlockNumber::from).unwrap_or(BlockNumber::Latest);
-            fork.reset(forking.json_rpc_url.clone(), block_number).await?;
+            let fork_block = fork.reset(forking.json_rpc_url.clone(), block_number).await?;
 
             let fork_block_number = fork.block_number();
-            let fork_block = fork
-                .block_by_number(fork_block_number)
-                .await?
-                .ok_or(BlockchainError::BlockNotFound)?;
+            let fork_timestamp = fork.timestamp();
+            let fork_difficulty = fork.difficulty();
+            let fork_prevrandao = fork.prevrandao();
+            let fork_gas_used = fork.gas_used();
+            let fork_base_fee = fork.base_fee().unwrap_or_default() as u64;
+            let fork_total_difficulty = fork.total_difficulty();
 
             {
                 if let Some(fork_url) = forking.json_rpc_url {
-                    self.reset_block_number(fork_url, fork_block_number).await?;
+                    self.reset_block_number(fork_url, fork_block_number, &fork_block).await?;
                 } else {
                     {
                         let maybe_fork_url = { self.node_config.read().await.eth_rpc_url.clone() };
                         if let Some(fork_url) = maybe_fork_url {
-                            self.reset_block_number(fork_url, fork_block_number).await?;
+                            self.reset_block_number(fork_url, fork_block_number, &fork_block)
+                                .await?;
                         }
                     }
 
-                    let gas_limit = self.node_config.read().await.fork_gas_limit(&fork_block);
+                    let gas_limit = {
+                        self.node_config
+                            .read()
+                            .await
+                            .fork_gas_limit_from_value(fork.block_gas_limit())
+                    };
                     let mut env = self.evm_env.write();
 
                     env.cfg_env.chain_id = fork.chain_id();
                     env.block_env = BlockEnv {
                         number: U256::from(fork_block_number),
-                        timestamp: U256::from(fork_block.header.timestamp()),
+                        timestamp: U256::from(fork_timestamp),
                         gas_limit,
-                        difficulty: fork_block.header.difficulty(),
-                        prevrandao: Some(fork_block.header.mix_hash().unwrap_or_default()),
+                        difficulty: fork_difficulty,
+                        prevrandao: fork_prevrandao,
                         // Keep previous `beneficiary` and `basefee` value
                         beneficiary: env.block_env.beneficiary,
                         basefee: env.block_env.basefee,
@@ -2165,16 +2170,16 @@ impl<N: Network> Backend<N> {
                     };
 
                     let next_block_base_fee = self.fees.get_next_block_base_fee_per_gas(
-                        fork_block.header.gas_used(),
+                        fork_gas_used,
                         gas_limit,
-                        fork_block.header.base_fee_per_gas().unwrap_or_default(),
+                        fork_base_fee,
                     );
 
                     self.fees.set_base_fee(next_block_base_fee);
                 }
 
-                self.time.reset(fork_block.header.timestamp());
-                self.blockchain.storage.write().total_difficulty = fork.total_difficulty();
+                self.time.reset(fork_timestamp);
+                self.blockchain.storage.write().total_difficulty = fork_total_difficulty;
             }
 
             *self.blockchain.storage.write() = BlockchainStorage::forked(
@@ -2253,13 +2258,27 @@ impl<N: Network> Backend<N> {
         &self,
         fork_url: String,
         fork_block_number: u64,
+        fork_block: &AnyRpcBlock,
     ) -> Result<(), BlockchainError> {
+        let fork = self.get_fork().expect("fork must exist");
+        let fork_chain_id = Some(U256::from(fork.chain_id()));
+        let provider = Arc::clone(&fork.config.read().provider);
         let mut node_config = self.node_config.write().await;
         node_config.fork_choice = Some(ForkChoice::Block(fork_block_number as i128));
 
         let mut evm_env = self.evm_env.read().clone();
-        let (forked_db, client_fork_config) =
-            node_config.setup_fork_db_config(fork_url, &mut evm_env, &self.fees).await?;
+        let (forked_db, client_fork_config) = node_config
+            .setup_fork_db_config_with_block(
+                fork_url,
+                &mut evm_env,
+                &self.fees,
+                provider,
+                fork_block,
+                fork_block_number,
+                fork_chain_id,
+                None,
+            )
+            .await?;
 
         *self.db.write().await = Box::new(forked_db);
         let fork = ClientFork::new(client_fork_config, Arc::clone(&self.db));

@@ -17,7 +17,7 @@ use alloy_consensus::BlockHeader;
 use alloy_eips::{eip1559::BaseFeeParams, eip7840::BlobParams};
 use alloy_evm::EvmEnv;
 use alloy_genesis::Genesis;
-use alloy_network::{AnyNetwork, BlockResponse, TransactionResponse};
+use alloy_network::{AnyNetwork, AnyRpcBlock, BlockResponse, TransactionResponse};
 use alloy_primitives::{BlockNumber, TxHash, U256, hex, map::HashMap, utils::Unit};
 use alloy_provider::Provider;
 use alloy_rpc_types::BlockNumberOrTag;
@@ -1298,7 +1298,31 @@ latest block number: {latest_block}"
             eyre::bail!("failed to get block for block number: {fork_block_number}")
         };
 
-        let gas_limit = self.fork_gas_limit(&block);
+        self.setup_fork_db_config_with_block(
+            eth_rpc_url,
+            evm_env,
+            fees,
+            provider,
+            &block,
+            fork_block_number,
+            fork_chain_id,
+            force_transactions,
+        )
+        .await
+    }
+
+    pub async fn setup_fork_db_config_with_block(
+        &mut self,
+        eth_rpc_url: String,
+        evm_env: &mut EvmEnv,
+        fees: &FeeManager,
+        provider: Arc<RetryProvider>,
+        block: &AnyRpcBlock,
+        fork_block_number: u64,
+        fork_chain_id: Option<U256>,
+        force_transactions: Option<Vec<PoolTransaction<FoundryTxEnvelope>>>,
+    ) -> Result<(ForkedDatabase<AnyNetwork>, ClientForkConfig)> {
+        let gas_limit = self.fork_gas_limit(block);
         self.gas_limit = Some(gas_limit);
 
         evm_env.block_env = BlockEnv {
@@ -1378,7 +1402,7 @@ latest block number: {latest_block}"
         // apply changes such as difficulty -> prevrandao and chain specifics for current chain id
         apply_chain_and_block_specific_env_changes::<AnyNetwork, _, _>(
             evm_env,
-            &block,
+            block,
             self.networks,
         );
 
@@ -1413,6 +1437,10 @@ latest block number: {latest_block}"
             backoff: self.fork_retry_backoff,
             compute_units_per_second: self.compute_units_per_second,
             total_difficulty: block.header.total_difficulty.unwrap_or_default(),
+            block_gas_limit: gas_limit,
+            gas_used: block.header.gas_used(),
+            difficulty: block.header.difficulty(),
+            prevrandao: Some(block.header.mix_hash().unwrap_or_default()),
             blob_gas_used: block.header.blob_gas_used().map(|g| g as u128),
             blob_excess_gas_and_price: evm_env.block_env.blob_excess_gas_and_price,
             force_transactions,
@@ -1432,11 +1460,16 @@ latest block number: {latest_block}"
     /// limit is enabled, since there are networks where this is not used and is always
     /// `0x0` which would inevitably result in `OutOfGas` errors as soon as the evm is about to record gas, See also <https://github.com/foundry-rs/foundry/issues/3247>
     pub(crate) fn fork_gas_limit<B: BlockResponse<Header: BlockHeader>>(&self, block: &B) -> u64 {
+        self.fork_gas_limit_from_value(block.header().gas_limit())
+    }
+
+    /// Same as [`NodeConfig::fork_gas_limit`] but uses a pre-fetched header gas limit.
+    pub(crate) fn fork_gas_limit_from_value(&self, block_gas_limit: u64) -> u64 {
         if !self.disable_block_gas_limit {
             if let Some(gas_limit) = self.gas_limit {
                 return gas_limit;
-            } else if block.header().gas_limit() > 0 {
-                return block.header().gas_limit();
+            } else if block_gas_limit > 0 {
+                return block_gas_limit;
             }
         }
 

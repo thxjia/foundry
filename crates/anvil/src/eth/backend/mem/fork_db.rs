@@ -171,8 +171,9 @@ impl<N: Network> MaybeForkedDatabase for ForkedDatabase<N> {
 
     fn maybe_state_overrides(&self) -> Result<StateSnapshot, String> {
         let mut accounts = alloy_primitives::map::AddressHashMap::<AccountInfo>::default();
-        let mut storage =
-            alloy_primitives::map::AddressHashMap::<alloy_primitives::map::U256Map<U256>>::default();
+        let mut storage = alloy_primitives::map::AddressHashMap::<
+            alloy_primitives::map::U256Map<U256>,
+        >::default();
 
         for (address, account) in self.database().cache.accounts.iter() {
             if matches!(account.account_state, AccountState::None | AccountState::NotExisting) {

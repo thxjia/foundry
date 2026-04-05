@@ -93,6 +93,22 @@ impl<N: Network> ClientFork<N> {
         self.config.read().base_fee
     }
 
+    pub fn block_gas_limit(&self) -> u64 {
+        self.config.read().block_gas_limit
+    }
+
+    pub fn gas_used(&self) -> u64 {
+        self.config.read().gas_used
+    }
+
+    pub fn difficulty(&self) -> U256 {
+        self.config.read().difficulty
+    }
+
+    pub fn prevrandao(&self) -> Option<B256> {
+        self.config.read().prevrandao
+    }
+
     pub fn block_hash(&self) -> B256 {
         self.config.read().block_hash
     }
@@ -271,7 +287,7 @@ impl<N: Network> ClientFork<N> {
         &self,
         url: Option<String>,
         block_number: impl Into<BlockId>,
-    ) -> Result<(), BlockchainError> {
+    ) -> Result<N::BlockResponse, BlockchainError> {
         let block_number = block_number.into();
         {
             self.database
@@ -282,14 +298,17 @@ impl<N: Network> ClientFork<N> {
         }
 
         if let Some(url) = url {
-            self.config.write().update_url(url)?;
-            let override_chain_id = self.config.read().override_chain_id;
-            let chain_id = if let Some(chain_id) = override_chain_id {
-                chain_id
-            } else {
-                self.provider().get_chain_id().await?
-            };
-            self.config.write().chain_id = chain_id;
+            let current_url = self.config.read().eth_rpc_url.clone();
+            if current_url != url {
+                self.config.write().update_url(url)?;
+                let override_chain_id = self.config.read().override_chain_id;
+                let chain_id = if let Some(chain_id) = override_chain_id {
+                    chain_id
+                } else {
+                    self.provider().get_chain_id().await?
+                };
+                self.config.write().chain_id = chain_id;
+            }
         }
 
         let provider = self.provider();
@@ -307,13 +326,17 @@ impl<N: Network> ClientFork<N> {
             timestamp,
             base_fee.map(|g| g as u128),
             total_difficulty,
+            block.header().gas_limit(),
+            block.header().gas_used(),
+            block.header().difficulty(),
+            Some(block.header().mix_hash().unwrap_or_default()),
         );
 
         self.clear_cached_storage();
 
         self.database.write().await.insert_block_hash(U256::from(number), block_hash);
 
-        Ok(())
+        Ok(block)
     }
 
     /// Sends `eth_call`
@@ -663,6 +686,14 @@ pub struct ClientForkConfig<N: Network = AnyNetwork> {
     pub compute_units_per_second: u64,
     /// total difficulty of the chain until this block
     pub total_difficulty: U256,
+    /// Gas limit advertised by the forked block header
+    pub block_gas_limit: u64,
+    /// Gas used by the forked block
+    pub gas_used: u64,
+    /// Difficulty of the forked block
+    pub difficulty: U256,
+    /// PrevRandao / mix hash for the forked block
+    pub prevrandao: Option<B256>,
     /// Transactions to force include in the forked chain
     pub force_transactions: Option<Vec<PoolTransaction<FoundryTxEnvelope>>>,
 }
@@ -697,12 +728,20 @@ impl<N: Network> ClientForkConfig<N> {
         timestamp: u64,
         base_fee: Option<u128>,
         total_difficulty: U256,
+        block_gas_limit: u64,
+        gas_used: u64,
+        difficulty: U256,
+        prevrandao: Option<B256>,
     ) {
         self.block_number = block_number;
         self.block_hash = block_hash;
         self.timestamp = timestamp;
         self.base_fee = base_fee;
         self.total_difficulty = total_difficulty;
+        self.block_gas_limit = block_gas_limit;
+        self.gas_used = gas_used;
+        self.difficulty = difficulty;
+        self.prevrandao = prevrandao;
         trace!(target: "fork", "Updated block number={} hash={:?}", block_number, block_hash);
     }
 }
