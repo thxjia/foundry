@@ -477,6 +477,11 @@ flate2 = "1.1"
 ethereum_ssz = "0.10"
 
 # Tempo
+mpp = { git = "https://github.com/tempoxyz/mpp-rs", default-features = false, features = [
+  "tempo",
+  "client",
+  "reqwest-rustls-tls",
+] }
 tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", branch = "alloy-2.0", default-features = false }
 tempo-primitives = { git = "https://github.com/tempoxyz/tempo", branch = "alloy-2.0", default-features = false, features = [
     "serde",
